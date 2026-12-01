@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>FloodWatch Map</title>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<style>
+:root{--bg:#fff;--ink:#0f1b2a;--mute:#5d6e80;--line:#d5dde6;--acc:#0891b2}
+@media(prefers-color-scheme:dark){:root{--bg:#121b27;--ink:#e6edf5;--mute:#8da0b3;--line:#223041;--acc:#22d3ee}}
+*{box-sizing:border-box}html,body{height:100%;margin:0;font:14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink)}
+#map{position:fixed;inset:0}
+#top{position:fixed;z-index:5;top:max(8px,env(safe-area-inset-top));left:8px;right:8px;display:flex;gap:8px;align-items:center}
+#top>*{background:var(--bg);border:1px solid var(--line);border-radius:12px;box-shadow:0 2px 10px rgba(0,0,0,.25)}
+#brand{padding:8px 12px;font-weight:800;letter-spacing:.12em;white-space:nowrap}
+#brand i{display:inline-block;width:8px;height:8px;border-radius:50%;background:#94a3b8;margin-left:8px}#brand i.on{background:#22c55e}
+#q{flex:1;min-width:0;padding:10px 12px;border:1px solid var(--line);color:var(--ink);background:var(--bg);font:inherit}
+.b{padding:9px 13px;cursor:pointer;color:var(--ink);font:inherit}
+#alertb{display:none;background:#b91c1c!important;color:#fff;border-color:#b91c1c!important}
+#panel{position:fixed;z-index:6;top:0;bottom:0;right:0;width:min(380px,100%);background:var(--bg);border-left:1px solid var(--line);padding:calc(14px + env(safe-area-inset-top)) 14px calc(14px + env(safe-area-inset-bottom));overflow:auto;transform:translateX(105%);transition:transform .25s}
+#panel.open{transform:none}
+h3{margin:16px 0 6px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute)}
+label.t{display:flex;align-items:center;gap:8px;padding:5px 0}
+select,input[type=text]{width:100%;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit}
+.card{border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin-bottom:6px;font-size:13px}
+.sub{color:var(--mute);font-size:12px}
+.pill{display:inline-block;font-size:11px;padding:1px 8px;border-radius:99px;border:1px solid var(--line);margin:3px 4px 0 0}
+#fab{position:fixed;z-index:5;right:12px;bottom:calc(24px + env(safe-area-inset-bottom));padding:14px 20px;border:none;border-radius:99px;background:var(--acc);color:#04222c;font:700 15px system-ui;box-shadow:0 6px 18px rgba(0,0,0,.4);cursor:pointer}
+#fab.on{background:#d97706}
+#sheet{position:fixed;z-index:8;left:0;right:0;bottom:0;max-width:680px;margin:0 auto;background:var(--bg);border:1px solid var(--line);border-radius:18px 18px 0 0;box-shadow:0 -10px 30px rgba(0,0,0,.4);padding:14px 14px calc(14px + env(safe-area-inset-bottom));max-height:80vh;overflow:auto;transform:translateY(105%);transition:transform .25s}
+#sheet.open{transform:none}
+.lbl{font-size:11px;color:var(--mute);text-transform:uppercase;letter-spacing:.05em;margin:12px 0 5px}
+.seg{display:flex;flex-wrap:wrap;gap:6px}.seg button{border:1.5px solid var(--line);background:none;color:var(--ink);border-radius:9px;padding:7px 10px;font:inherit;font-size:13px;cursor:pointer;display:flex;align-items:center;gap:6px}
+.seg button i{width:10px;height:10px;border-radius:50%}.seg button.on{border-color:var(--acc);font-weight:700;background:color-mix(in srgb,var(--acc) 18%,transparent)}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+#toast{position:fixed;z-index:9;top:calc(64px + env(safe-area-inset-top));left:50%;transform:translate(-50%,-30px);opacity:0;background:#0f172a;color:#fff;border:1px solid var(--acc);padding:9px 14px;border-radius:12px;transition:.3s;pointer-events:none}
+#toast.show{opacity:1;transform:translate(-50%,0)}
+.maplibregl-ctrl-bottom-right{bottom:70px}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="top"><div id="brand">FLOODWATCH<i id="live"></i></div><input id="q" placeholder="Search an address"><button class="b" id="alertb"></button><button class="b" id="menu">☰</button></div>
+<div id="panel"></div>
+<button id="fab">＋ Drop pin</button>
+<input type="file" id="imp" accept=".csv,text/csv" hidden>
+<div id="sheet"></div><div id="toast"></div>
+
+<script>
+window.addEventListener("error",e=>{const d=document.createElement("div");d.style.cssText="position:fixed;z-index:99;left:8px;right:8px;bottom:8px;background:#7f1d1d;color:#fff;padding:10px;border-radius:10px;font:13px system-ui";d.textContent="Error: "+(e.message||"unknown")+(e.message==="Script error."?" (a script was blocked or failed to load from another site)":"");document.body.append(d)});
+if(typeof maplibregl==="undefined"){document.addEventListener("DOMContentLoaded",()=>{document.body.innerHTML='<div style="padding:24px;font:15px system-ui;max-width:560px;margin:auto"><h2>Map library could not load</h2><p>This page loads its map engine from unpkg.com. That is blocked inside the claude.ai preview and on some networks.</p><p>Download the file and open it from your own hosting (GitHub Pages or Netlify) or double-click it on a computer with internet access.</p></div>'})}
+</script>
+<script>
+/* ---------- config ---------- */
+const PRESETS={
+ brevard:{short:"Brevard",center:[-80.6,28.03],zoom:11.2,gaugeBox:"-80.95,27.82,-80.45,28.65",nws:"28.0345,-80.5887",geo:", Brevard County, FL",viewbox:"-80.95,28.75,-80.45,27.85",
+  hoods:[["palm-bay-pm","Palm Bay: Port Malabar / Turkey Creek"],["palm-bay-est","Palm Bay Estates"],["west-melb","West Melbourne (Hollywood Blvd, US 192)"],["melbourne","Melbourne"],["grant-malabar","Grant-Valkaria / Malabar"],["rockledge","Rockledge (Silver Pines Estates)"],["cocoa","Cocoa"],["other","Other area"]],
+  status:"The county announced Nov. 25 that residents may apply for FEMA individual assistance for the November flood losses. Confirm current details and any deadline at disasterassistance.gov before each shift.",
+  refs:["FEMA: 1-800-621-3362 or disasterassistance.gov (reported hours 7 a.m. to 10 p.m., seven days)","Multi-Agency Resource Center: Tony Rosa Community Center, 1502 Port Malabar Blvd NE, Palm Bay (opened Nov. 9, 8 a.m. to 7 p.m.; confirm it is still open)","County flood updates: brevardfl.gov","Flood cleanup kits were offered at county libraries, e.g. Palm Bay Library, 1520 Port Malabar Blvd NE (confirm availability)"]},
+ riviera:{short:"Riviera Beach",center:[-80.0583,26.7753],zoom:12.5,gaugeBox:"-80.35,26.55,-79.95,27.05",nws:"26.7753,-80.0583",geo:", Riviera Beach, FL",viewbox:"-80.25,26.9,-79.95,26.6",
+  hoods:[["lone-pine","Lone Pine Estates"],["woodbine","Woodbine"],["indian-trace","Indian Trace"],["turtle-cay","Turtle Cay"],["thousand-oaks","Thousand Oaks"],["other","Other area"]],
+  status:"A federal major disaster declaration was approved in late November and FEMA assistance is open to Palm Beach County residents. Confirm details and any deadline at disasterassistance.gov before each shift.",
+  refs:["FEMA: 1-800-621-3362 (TTY 1-800-462-7585) or disasterassistance.gov","Riviera Beach flood hotline: 877-257-2374 (24 hours)","Palm Beach County: 561-712-6400"]}
+};
+const EV=PRESETS[new URLSearchParams(location.search).get("event")]?new URLSearchParams(location.search).get("event"):"brevard", P=PRESETS[EV];
+const CENTER=P.center, BBOX_GAUGES=P.gaugeBox, NWS_POINT=P.nws, HOODS=P.hoods;
+const OUT=[["todo","Not visited","#8392a3"],["noanswer","No answer","#d97706"],["nosol","No soliciting sign","#7c3aed"],["partial","Answered, no assessment","#2563eb"],["done","Assessment done","#16a34a"]];
+const DMG=[["unknown","Not asked","#8392a3"],["none","No damage","#16a34a"],["minor","Minor","#d97706"],["major","Major","#dc2626"],["uninhabitable","Uninhabitable","#7f1d1d"]];
+const INS=[["unknown","Not asked","#8392a3"],["yes","Insured","#16a34a"],["no","No flood insurance","#dc2626"]];
+const FEM=[["unknown","Not asked","#8392a3"],["yes","Knew about FEMA","#16a34a"],["no","Did not know","#dc2626"]];
+const FRG=[["unknown","Not asked","#8392a3"],["yes","Registered","#16a34a"],["no","Not registered","#dc2626"]];
+const FUP=[["no","No follow-up","#8392a3"],["yes","Needs follow-up","#dc2626"]];
+const NEEDS=["Temporary housing","Mucking out / debris","Mold","Food / water","Medication / medical","Utilities","Transportation","Insurance / legal help"];
+const MODES={outcome:["Visit outcome",OUT,"status"],damage:["Damage",DMG,"damage"],insurance:["Flood insurance",INS,"insurance"],fema:["Knew about FEMA",FEM,"fema"],freg:["FEMA registered",FRG,"femaReg"],follow:["Needs follow-up",FUP,"followup"]};
+
+/* ---------- helpers ---------- */
+const $=i=>document.getElementById(i);
+const el=(t,p,...k)=>{const e=document.createElement(t);if(p)for(const a in p){const v=p[a];if(a==="c")e.className=v;else if(a==="t")e.textContent=v;else if(a==="s")e.style.cssText=v;else if(a.startsWith("on"))e.addEventListener(a.slice(2),v);else e.setAttribute(a,v)}k.flat().forEach(c=>c!=null&&e.append(c));return e};
+const val=(h,f)=>f==="followup"?(h.followup?"yes":"no"):(h[f]||(f==="status"?"todo":"unknown"));
+const lab=(l,v)=>(l.find(x=>x[0]===v)||l[0])[1], col=(l,v)=>(l.find(x=>x[0]===v)||l[0])[2];
+const hood=id=>(HOODS.find(h=>h[0]===id)||HOODS[HOODS.length-1])[1];
+let tt;const toast=m=>{const t=$("toast");t.textContent=m;t.classList.add("show");clearTimeout(tt);tt=setTimeout(()=>t.classList.remove("show"),3200)};
+let me="Canvasser";try{me=localStorage.fw_name||(localStorage.fw_name=(prompt("Your name for the team activity log?")||"Canvasser").slice(0,30))}catch(e){}
+
+/* ---------- store: localStorage, optional Supabase realtime ---------- */
+let houses=[];try{houses=JSON.parse(localStorage["fw_h_"+EV]||"[]")}catch(e){}
+let sb=null, mode="outcome", sel=null, drop=false, pending=null, alerts=[];
+const persist=()=>{try{localStorage["fw_h_"+EV]=JSON.stringify(houses)}catch(e){}};
+let outbox=[];try{outbox=JSON.parse(localStorage["fw_o_"+EV]||"[]")}catch(e){}
+const saveOut=()=>{try{localStorage["fw_o_"+EV]=JSON.stringify(outbox)}catch(e){}};
+async function flush(){
+  if(!sb||!outbox.length||!navigator.onLine)return;
+  const puts=outbox.filter(o=>o.op==="put"),dels=outbox.filter(o=>o.op==="del");let failed=[];
+  for(let i=0;i<puts.length;i+=300){const ch=puts.slice(i,i+300);const {error}=await sb.from("houses").upsert(ch.map(o=>({id:o.h.id,event:EV,data:o.h,upd:o.h.upd})));if(error)failed.push(...ch)}
+  for(const o of dels){const {error}=await sb.from("houses").delete().eq("id",o.id);if(error)failed.push(o)}
+  outbox=failed;saveOut();if(failed.length)toast(failed.length+" changes waiting to sync")}
+async function put(h){h.upd=Date.now();h.by=me;h.ev=EV;const i=houses.findIndex(x=>x.id===h.id);i<0?houses.push(h):houses[i]=h;persist();render();
+  if(sb){outbox=outbox.filter(o=>o.id!==h.id);outbox.push({op:"put",id:h.id,h:{...h}});saveOut();flush()}}
+async function del(id){houses=houses.filter(x=>x.id!==id);persist();render();if(sb){outbox=outbox.filter(o=>o.id!==id);outbox.push({op:"del",id});saveOut();flush()}}
+function bulkAdd(list){list.forEach(h=>{h.upd=Date.now();h.by=me;h.ev=EV;houses.push(h);if(sb)outbox.push({op:"put",id:h.id,h:{...h}})});persist();saveOut();render();flush()}
+async function initSync(){
+  let c=null;try{c=JSON.parse(localStorage.fw_sb||"null")}catch(e){}if(!c)return;
+  await new Promise((ok,no)=>{const s=document.createElement("script");s.src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2";s.onload=ok;s.onerror=no;document.head.append(s)}).catch(()=>toast("Could not load sync library"));
+  if(!window.supabase)return;
+  sb=supabase.createClient(c.url,c.key);
+  await flush();const {data,error}=await sb.from("houses").select("*").eq("event",EV);if(error){toast("Sync error: "+error.message);sb=null;return}
+  houses=data.map(r=>r.data);persist();render();
+  sb.channel("houses").on("postgres_changes",{event:"*",schema:"public",table:"houses"},p=>{
+    if(p.eventType==="DELETE"){houses=houses.filter(h=>h.id!==p.old.id)}
+    else{if(p.new.event!==EV)return;const h=p.new.data,i=houses.findIndex(x=>x.id===h.id);i<0?houses.push(h):houses[i]=h;if(h.by&&h.by!==me)toast(h.by+" updated "+(h.address||"a house"))}
+    persist();render()}).subscribe(s=>$("live").classList.toggle("on",s==="SUBSCRIBED"));
+}
+
+/* ---------- map ---------- */
+if(typeof maplibregl==="undefined")throw new Error("maplibregl not loaded");
+const map=new maplibregl.Map({container:"map",style:"https://tiles.openfreemap.org/styles/liberty",center:CENTER,zoom:P.zoom,hash:true});
+map.addControl(new maplibregl.NavigationControl({showCompass:false}),"bottom-right");
+map.addControl(new maplibregl.GeolocateControl({trackUserLocation:true}),"bottom-right");
+const geo=()=>({type:"FeatureCollection",features:houses.map(h=>({type:"Feature",geometry:{type:"Point",coordinates:[h.lng,h.lat]},properties:{id:h.id,c:col(MODES[mode][1],val(h,MODES[mode][2]))}}))});
+function render(){const s=map.getSource&&map.getSource("houses");if(s)s.setData(geo());if(map.getLayer&&map.getLayer("sel"))map.setFilter("sel",["==",["get","id"],sel||""]);panel()}
+
+map.on("load",()=>{
+  map.addSource("radar",{type:"raster",tiles:["data:image/gif;base64,R0lGODlhAQABAAAAACw="],tileSize:256});
+  map.addLayer({id:"radar",type:"raster",source:"radar",paint:{"raster-opacity":.65},layout:{visibility:"none"}});
+  map.addSource("fema",{type:"raster",tileSize:256,minzoom:10,tiles:["https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer/export?bbox={bbox-epsg-3857}&bboxSR=3857&imageSR=3857&size=256,256&format=png32&transparent=true&layers=show:28&f=image"],attribution:"FEMA NFHL"});
+  map.addLayer({id:"fema",type:"raster",source:"fema",paint:{"raster-opacity":.55},layout:{visibility:"none"}});
+  map.addSource("gauges",{type:"geojson",data:{type:"FeatureCollection",features:[]}});
+  map.addLayer({id:"gauges",type:"circle",source:"gauges",paint:{"circle-radius":7,"circle-color":"#0ea5e9","circle-stroke-color":"#fff","circle-stroke-width":2},layout:{visibility:"none"}});
+  map.addLayer({id:"gauges-l",type:"symbol",source:"gauges",layout:{visibility:"none","text-field":["get","l"],"text-font":["Noto Sans Regular"],"text-size":11,"text-offset":[0,1.4]},paint:{"text-color":"#075985","text-halo-color":"#fff","text-halo-width":1.5}});
+  map.addSource("houses",{type:"geojson",data:geo()});
+  map.addLayer({id:"sel",type:"circle",source:"houses",filter:["==",["get","id"],""],paint:{"circle-radius":16,"circle-color":"rgba(0,0,0,0)","circle-stroke-color":"#22d3ee","circle-stroke-width":3}});
+  map.addLayer({id:"houses",type:"circle",source:"houses",paint:{"circle-radius":["interpolate",["linear"],["zoom"],10,4,16,9,19,13],"circle-color":["get","c"],"circle-stroke-color":"#fff","circle-stroke-width":2}});
+  map.on("click","houses",e=>{sel=e.features[0].properties.id;drop=false;endNew();openSheet();render()});
+  map.on("mouseenter","houses",()=>map.getCanvas().style.cursor="pointer");
+  map.on("mouseleave","houses",()=>map.getCanvas().style.cursor=drop?"crosshair":"");
+  map.on("click",e=>{if(!drop||map.queryRenderedFeatures(e.point,{layers:["houses"]}).length)return;startNew(e.lngLat.lng,e.lngLat.lat,"",true)});
+  loadRadar();loadGauges();loadAlerts();setInterval(loadRadar,300000);setInterval(loadGauges,600000);setInterval(loadAlerts,120000);
+  render();
+});
+
+/* ---------- live data layers (public, keyless) ---------- */
+async function loadRadar(){try{const j=await(await fetch("https://api.rainviewer.com/public/weather-maps.json")).json();const f=j.radar.past.slice(-1)[0];map.getSource("radar").setTiles([j.host+f.path+"/256/{z}/{x}/{y}/2/1_1.png"])}catch(e){}}
+async function loadGauges(){try{
+  const j=await(await fetch("https://waterservices.usgs.gov/nwis/iv/?format=json&bBox="+BBOX_GAUGES+"&parameterCd=00065,00060&siteStatus=active")).json(),m={};
+  for(const ts of j.value.timeSeries){const si=ts.sourceInfo,k=si.siteCode[0].value,g=m[k]||(m[k]={type:"Feature",geometry:{type:"Point",coordinates:[si.geoLocation.geogLocation.longitude,si.geoLocation.geogLocation.latitude]},properties:{name:si.siteName,l:""}});
+    const v=ts.values[0].value.slice(-1)[0];if(v&&+v.value>-999)g.properties.l+=v.value+(ts.variable.variableCode[0].value==="00065"?" ft  ":" cfs  ")}
+  map.getSource("gauges").setData({type:"FeatureCollection",features:Object.values(m)})}catch(e){}}
+async function loadAlerts(){try{const j=await(await fetch("https://api.weather.gov/alerts/active?point="+NWS_POINT)).json();alerts=j.features.map(f=>f.properties);const b=$("alertb");b.style.display=alerts.length?"block":"none";b.textContent="⚠ "+alerts.length;panel()}catch(e){}}
+
+/* ---------- search + new house ---------- */
+$("q").addEventListener("keydown",async e=>{if(e.key!=="Enter")return;const q=e.target.value.trim();if(!q)return;
+  try{const r=await(await fetch("https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=us&viewbox="+P.viewbox+"&q="+encodeURIComponent(q+P.geo))).json();
+    if(!r.length)return toast("Address not found. Try dropping a pin.");map.flyTo({center:[+r[0].lon,+r[0].lat],zoom:18});startNew(+r[0].lon,+r[0].lat,q,false)}catch(x){toast("Search failed")}});
+let marker=null;
+function startNew(lng,lat,addr,reverse){endNew();sel=null;pending={lng,lat};
+  marker=new maplibregl.Marker({color:"#22d3ee",draggable:true}).setLngLat([lng,lat]).addTo(map);marker.on("dragend",()=>{const p=marker.getLngLat();pending={lng:p.lng,lat:p.lat}});
+  openSheet(addr);if(reverse)revGeo(lng,lat)}
+function endNew(){if(marker){marker.remove();marker=null}pending=null}
+async function revGeo(lng,lat){try{const r=await(await fetch("https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat="+lat+"&lon="+lng)).json(),a=r.address||{};const s=[a.house_number,a.road].filter(Boolean).join(" ");const i=document.getElementById("addr");if(i&&!i.value&&s)i.value=s}catch(e){}}
+$("fab").onclick=()=>{drop=!drop;$("fab").classList.toggle("on",drop);$("fab").textContent=drop?"✕ Cancel drop":"＋ Drop pin";map.getCanvas().style.cursor=drop?"crosshair":"";if(drop)toast("Tap the house on the map");else{endNew();closeSheet()}};
+
+/* ---------- house sheet ---------- */
+function seg(list,v,fn){const w=el("div",{c:"seg"});list.forEach(x=>{const b=el("button",{type:"button",c:x[0]===v?"on":"",onclick:()=>{[...w.children].forEach(c=>c.classList.remove("on"));b.classList.add("on");fn(x[0])}},el("i",{s:"background:"+x[2]}),x[1]);w.append(b)});return w}
+function closeSheet(){$("sheet").classList.remove("open");sel=null;endNew();render()}
+function openSheet(addr0){
+  const w=$("sheet"),isNew=!!pending,h=isNew?{status:"noanswer",damage:"unknown",insurance:"unknown",fema:"unknown",femaReg:"unknown",needs:[],followup:false,address:addr0||"",notes:"",hood:HOODS[0][0]}:houses.find(x=>x.id===sel);
+  if(!h)return;w.textContent="";w.classList.add("open");const needs=(h.needs||[]).slice();
+  const set=(f,v)=>{h[f]=v;if(!isNew)put(h)};
+  const a=el("input",{id:"addr",type:"text",value:h.address||"",placeholder:"House address",onchange:e=>set("address",e.target.value.trim())});
+  w.append(el("div",{c:"row"},el("b",{t:isNew?"New house":"House details"}),el("div",null,el("a",{href:"https://www.google.com/maps/search/?api=1&query="+(isNew?pending.lat+","+pending.lng:h.lat+","+h.lng),target:"_blank",rel:"noopener",t:"Navigate"}),el("button",{c:"b",t:"Close",onclick:closeSheet}))),el("div",{s:"margin-top:8px"},a));
+  const sec=(t,n)=>w.append(el("div",{c:"lbl",t}),n);
+  const hs=el("select",{onchange:e=>set("hood",e.target.value)});HOODS.forEach(([i,n])=>hs.append(el("option",{value:i,t:n})));hs.value=h.hood||"other";sec("Neighborhood",hs);
+  sec("Visit outcome",seg(OUT,val(h,"status"),v=>set("status",v)));
+  sec("Damage",seg(DMG,val(h,"damage"),v=>set("damage",v)));
+  sec("Flood insurance",seg(INS,val(h,"insurance"),v=>set("insurance",v)));
+  sec("Knew about FEMA",seg(FEM,val(h,"fema"),v=>set("fema",v)));
+  sec("FEMA registration",seg(FRG,val(h,"femaReg"),v=>set("femaReg",v)));
+  const nb=el("div",{c:"seg"});NEEDS.forEach(n=>{const b=el("button",{type:"button",c:needs.includes(n)?"on":"",t:n,onclick:()=>{const i=needs.indexOf(n);i<0?needs.push(n):needs.splice(i,1);b.classList.toggle("on");set("needs",needs.slice())}});nb.append(b)});sec("Needs",nb);
+  sec("Follow-up",seg(FUP,val(h,"followup"),v=>set("followup",v==="yes")));
+  sec("Notes (no SSNs, FEMA numbers or medical details)",el("input",{type:"text",value:h.notes||"",onchange:e=>set("notes",e.target.value.trim())}));
+  const f=el("div",{s:"display:flex;gap:8px;margin-top:14px"});
+  if(isNew)f.append(el("button",{c:"b",s:"background:var(--acc);color:#04222c;font-weight:700",t:"Save house",onclick:()=>{const ad=a.value.trim().toLowerCase(),dup=ad&&houses.find(x=>(x.address||"").toLowerCase()===ad);if(dup){toast("That address is already pinned. Opening it.");endNew();sel=dup.id;map.flyTo({center:[dup.lng,dup.lat],zoom:18});openSheet();render();return}put({...h,id:crypto.randomUUID(),lng:pending.lng,lat:pending.lat,address:a.value.trim()});drop=false;$("fab").classList.remove("on");$("fab").textContent="＋ Drop pin";map.getCanvas().style.cursor="";closeSheet()}}));
+  else{const d=el("button",{c:"b",t:"Delete house",onclick:()=>{if(d.dataset.a){del(h.id);closeSheet()}else{d.dataset.a=1;d.textContent="Tap again to delete"}}});f.append(d)}
+  w.append(f)}
+
+/* ---------- panel ---------- */
+function score(h){let n=0,r=[];const d=val(h,"damage"),nd=h.needs||[];
+  if(d==="uninhabitable"){n+=5;r.push("Uninhabitable")}else if(d==="major"){n+=3;r.push("Major damage")}
+  if(nd.includes("Temporary housing")){n+=4;r.push("Needs housing")}
+  if(val(h,"femaReg")==="no"&&["minor","major","uninhabitable"].includes(d)){n+=2;r.push("Not FEMA registered")}
+  if(val(h,"insurance")==="no"&&d!=="none"&&d!=="unknown"){n+=1;r.push("No flood insurance")}
+  if(h.followup){n+=2;r.push("Follow-up")}if(val(h,"status")==="noanswer"){n+=1;r.push("No answer")}return[n,r]}
+const LAYERS=[["houses","Canvassed houses",true],["radar","Rain radar (RainViewer)",false],["fema","FEMA flood zones (zoom 10+)",false],["gauges","USGS water gauges",false]];
+function panel(){
+  const w=$("panel");if(w.contains(document.activeElement))return;w.textContent="";
+  w.append(el("div",{c:"row"},el("b",{t:"Layers & tools"}),el("button",{c:"b",t:"✕",onclick:()=>w.classList.remove("open")})));
+  w.append(el("h3",{t:"Layers"}));
+  LAYERS.forEach(([id,n,def])=>{if(!map.getLayer(id))return;const on=map.getLayoutProperty(id,"visibility")!=="none";
+    w.append(el("label",{c:"t"},el("input",{type:"checkbox",...(on?{checked:""}:{}),onchange:e=>{const v=e.target.checked?"visible":"none";map.setLayoutProperty(id,"visibility",v);if(id==="houses")map.setLayoutProperty("sel","visibility",v);if(id==="gauges")map.setLayoutProperty("gauges-l","visibility",v)}}),n))});
+  w.append(el("h3",{t:"Color houses by"}));const s=el("select",{onchange:e=>{mode=e.target.value;render()}});for(const k in MODES)s.append(el("option",{value:k,t:MODES[k][0]}));s.value=mode;w.append(s);
+  const lg=el("div",{s:"margin-top:6px"});MODES[mode][1].forEach(x=>lg.append(el("span",{c:"pill"},el("i",{s:"display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;background:"+x[2]}),x[1])));w.append(lg);
+  w.append(el("h3",{t:"Weather alerts: "+P.short}));
+  if(!alerts.length)w.append(el("div",{c:"sub",t:"No active NWS alerts."}));
+  alerts.forEach(a=>w.append(el("div",{c:"card"},el("b",{t:a.event}),el("div",{c:"sub",t:a.headline||""}))));
+  w.append(el("h3",{t:"Status and referrals"}),el("div",{c:"card"},el("div",{t:P.status}),el("ul",{s:"padding-left:18px;margin:8px 0 0"},P.refs.map(r=>el("li",{t:r}))),el("div",{c:"sub",s:"margin-top:8px",t:"Never record SSNs, FEMA application numbers or medical details. Anyone with the sync key can read this data."})));
+  const q=houses.map(h=>[h,...score(h)]).filter(x=>x[1]>0).sort((a,b)=>b[1]-a[1]);
+  w.append(el("h3",{t:"Follow-up queue ("+q.length+" of "+houses.length+" houses)"}));
+  q.slice(0,25).forEach(([h,n,r])=>w.append(el("div",{c:"card",s:"cursor:pointer",onclick:()=>{map.flyTo({center:[h.lng,h.lat],zoom:18});sel=h.id;pending=null;openSheet();render();w.classList.remove("open")}},el("b",{t:h.address||"(no address)"}),el("div",{c:"sub",t:hood(h.hood)}),el("div",null,r.map(x=>el("span",{c:"pill",t:x}))))));
+  w.append(el("h3",{t:"Data"}));
+  w.append(el("div",{s:"display:flex;gap:8px;flex-wrap:wrap"},el("button",{c:"b",t:"Export CSV",onclick:exportCsv}),el("button",{c:"b",t:"Export GeoJSON",onclick:()=>save("floodwatch.geojson",JSON.stringify({type:"FeatureCollection",features:houses.map(h=>({type:"Feature",geometry:{type:"Point",coordinates:[h.lng,h.lat]},properties:h}))}))}),el("button",{c:"b",t:sb?"Sync: on":"Set up team sync",onclick:setupSync}),el("button",{c:"b",t:"Import addresses (CSV)",onclick:()=>$("imp").click()}),el("button",{c:"b",t:"Copy shift summary",onclick:summary})));
+  w.append(el("h3",{t:"Sources"}),el("div",{c:"sub",t:"Map © OpenStreetMap contributors, tiles OpenFreeMap. Radar: RainViewer. Gauges: USGS. Alerts: National Weather Service. Flood zones: FEMA NFHL. Geocoding: OSM Nominatim. Not for life-safety decisions."}));
+}
+$("menu").onclick=()=>{panel();$("panel").classList.toggle("open")};
+$("alertb").onclick=()=>{panel();$("panel").classList.add("open")};
+function save(name,data){const a=el("a",{href:URL.createObjectURL(new Blob([data])),download:name});document.body.append(a);a.click();a.remove()}
+function exportCsv(){const q=x=>'"'+String(x??"").replace(/"/g,'""')+'"';save("floodwatch-houses.csv",[["Neighborhood","Address","Lat","Lng","Outcome","Damage","Insurance","Knew FEMA","FEMA registered","Needs","Follow-up","Notes","Updated by"],...houses.map(h=>[hood(h.hood),h.address,h.lat,h.lng,lab(OUT,val(h,"status")),lab(DMG,val(h,"damage")),lab(INS,val(h,"insurance")),lab(FEM,val(h,"fema")),lab(FRG,val(h,"femaReg")),(h.needs||[]).join("; "),h.followup?"Yes":"No",h.notes,h.by])].map(r=>r.map(q).join(",")).join("\n"))}
+function setupSync(){const u=prompt("Supabase project URL (https://xxxx.supabase.co). Leave empty to turn sync off.");if(u===null)return;if(!u){localStorage.removeItem("fw_sb");location.reload();return}const k=prompt("Supabase anon public key");if(!k)return;localStorage.fw_sb=JSON.stringify({url:u.trim(),key:k.trim()});location.reload()}
+
+function parseCsv(t){const rows=[];let r=[],f="",q=false;for(let i=0;i<t.length;i++){const c=t[i];if(q){if(c==='"'){if(t[i+1]==='"'){f+='"';i++}else q=false}else f+=c}else if(c==='"')q=true;else if(c===","){r.push(f);f=""}else if(c==="\n"||c==="\r"){if(c==="\r"&&t[i+1]==="\n")i++;r.push(f);f="";if(r.some(x=>x.trim()))rows.push(r);r=[]}else f+=c}if(f||r.length){r.push(f);rows.push(r)}return rows}
+$("imp").onchange=async e=>{const f=e.target.files[0];if(!f)return;
+  const rows=parseCsv(await f.text()),hd=rows.shift().map(x=>x.trim().toLowerCase()),ix=n=>hd.findIndex(x=>x===n||x===n.slice(0,3));
+  const ia=hd.findIndex(x=>/addr/.test(x)),il=hd.findIndex(x=>/^lat/.test(x)),ig=hd.findIndex(x=>/^(lng|lon)/.test(x)),ih=hd.findIndex(x=>/hood|area|zone/.test(x));
+  if(il<0||ig<0){toast("CSV needs lat and lng columns (and optionally address, hood)");e.target.value="";return}
+  const have=new Set(houses.map(h=>(h.address||"").toLowerCase()+"|"+h.lat.toFixed(5)+"|"+h.lng.toFixed(5)));
+  const hk=new Map(HOODS.map(h=>[h[1].toLowerCase(),h[0]]).concat(HOODS.map(h=>[h[0],h[0]])));const out=[];
+  for(const r of rows.slice(0,5000)){const lat=parseFloat(r[il]),lng=parseFloat(r[ig]);if(!isFinite(lat)||!isFinite(lng))continue;const ad=ia>=0?(r[ia]||"").trim():"",k=ad.toLowerCase()+"|"+lat.toFixed(5)+"|"+lng.toFixed(5);if(have.has(k))continue;have.add(k);
+    out.push({id:crypto.randomUUID(),lat,lng,address:ad,hood:(ih>=0&&hk.get((r[ih]||"").trim().toLowerCase()))||HOODS[HOODS.length-1][0],status:"todo",damage:"unknown",insurance:"unknown",fema:"unknown",femaReg:"unknown",needs:[],followup:false,notes:""})}
+  bulkAdd(out);toast("Imported "+out.length+" addresses as Not visited");e.target.value=""};
+function summary(){
+  const n=houses.length,c=(f,v)=>houses.filter(h=>val(h,f)===v).length,dm=houses.filter(h=>["minor","major","uninhabitable"].includes(val(h,"damage"))).length;
+  const t=P.short+" canvass summary, "+new Date().toLocaleDateString()+"\nHouses: "+n+" | Assessed: "+c("status","done")+" | Not visited: "+c("status","todo")+" | No answer: "+c("status","noanswer")+" | No soliciting: "+c("status","nosol")+"\nDamaged: "+dm+" (uninhabitable "+c("damage","uninhabitable")+") | No flood insurance: "+c("insurance","no")+" | Not FEMA registered: "+c("femaReg","no")+" | Follow-ups: "+c("followup","yes")+
+  "\n"+HOODS.map(([id,nm])=>{const ps=houses.filter(h=>h.hood===id);return nm+": "+ps.length+" houses, "+ps.filter(h=>val(h,"status")==="done").length+" assessed"}).join("\n");
+  navigator.clipboard.writeText(t).then(()=>toast("Shift summary copied"),()=>prompt("Copy this summary:",t))}
+document.title="FloodWatch · "+P.short;$("brand").firstChild.textContent="FLOODWATCH · "+P.short.toUpperCase();$("q").placeholder="Search an address in "+P.short;
+addEventListener("online",flush);setInterval(flush,30000);
+initSync();
+</script>
+</body>
+</html>
